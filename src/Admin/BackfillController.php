@@ -48,7 +48,8 @@ final class BackfillController
             }
             $id  = (int) ($item['id'] ?? 0);
             $rec = $id > 0 ? $this->records->find($id, false) : null;
-            if ($rec === null) {
+            // edit_products covers SOME products; each record's own product must be editable.
+            if ($rec === null || !current_user_can('edit_post', (int) $rec['product_id'])) {
                 $skipped++;
                 continue;
             }
@@ -82,8 +83,11 @@ final class BackfillController
                 $skipped++;
                 continue;
             }
-            $this->records->backfill($id, $columns, $chars);
-            $applied++;
+            if ($this->records->backfill($id, $columns, $chars)) {
+                $applied++;
+            } else {
+                $skipped++;
+            }
         }
 
         wp_send_json_success(['applied' => $applied, 'skipped' => $skipped]);
@@ -102,7 +106,7 @@ final class BackfillController
     {
         $columns = [];
 
-        $batch = sanitize_text_field((string) ($set['batch'] ?? ''));
+        $batch = Normalize::clip(sanitize_text_field((string) ($set['batch'] ?? '')), 190);
         if ($batch !== '' && $rec['batch'] === '') {
             $columns['batch']          = $batch;
             $columns['batch_inferred'] = 0;
@@ -111,29 +115,36 @@ final class BackfillController
         $lab_label = sanitize_text_field((string) ($set['lab'] ?? ''));
         if ($lab_label !== '' && $rec['lab']['label'] === '') {
             $lab                  = Normalize::lab($lab_label);
-            $columns['lab_slug']  = $lab['slug'];
-            $columns['lab_label'] = $lab['label'];
+            $columns['lab_slug']  = Normalize::clip($lab['slug'], 64);
+            $columns['lab_label'] = Normalize::clip($lab['label'], 128);
         }
 
-        if ($rec['analysis_date'] === null && (string) ($set['date'] ?? '') !== '') {
-            [$iso, $ok] = Normalize::date((string) $set['date']);
-            if ($ok) {
-                $columns['analysis_date'] = $iso;
+        // The review sends the ISO date when the read resolved it, else the certificate's
+        // own text. A date we refuse to guess (06/04/2026, order not set) is kept as that
+        // text — as the editor's scan does — so the record shows it for correction.
+        $date = Normalize::clip(sanitize_text_field((string) ($set['date'] ?? '')), 64);
+        if ($rec['analysis_date'] === null && $date !== '') {
+            [$iso, $ok] = Normalize::date($date);
+            if ($iso !== null) {
+                $columns['analysis_date']     = $iso;
+                $columns['analysis_date_raw'] = '';
+            } elseif (!$ok && (string) ($rec['analysis_date_raw'] ?? '') === '') {
+                $columns['analysis_date_raw'] = $date;
             }
         }
 
         $purity = $set['purity'] ?? null;
-        if ($rec['purity_pct'] === null && is_numeric($purity) && (float) $purity > 0 && (float) $purity <= 100) {
+        if ($rec['purity_pct'] === null && is_numeric($purity) && (float) $purity > 0 && (float) $purity <= RecordInput::PURITY_MAX) {
             $columns['purity_pct'] = (float) $purity;
         }
 
         $mass = $set['mass'] ?? null;
-        if ($rec['mass_mg'] === null && is_numeric($mass) && (float) $mass > 0) {
+        if ($rec['mass_mg'] === null && is_numeric($mass) && (float) $mass > 0 && (float) $mass <= RecordInput::MASS_MAX) {
             $columns['mass_mg'] = (float) $mass;
         }
 
         $verify = esc_url_raw((string) ($set['verify'] ?? ''));
-        if ($verify !== '' && (string) ($rec['report']['verify_url'] ?? '') === '') {
+        if ($verify !== '' && strlen($verify) <= 2048 && (string) ($rec['report']['verify_url'] ?? '') === '') {
             $columns['verify_url'] = $verify;
         }
 

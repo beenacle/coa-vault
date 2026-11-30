@@ -3,6 +3,34 @@
 Notable changes to COA Vault. Each version is a GitHub Release; the same log (released
 versions) is in `readme.txt` for WordPress.
 
+## 0.3.6
+- Fix: a size stored as a global attribute's term slug no longer loses its decimal point.
+  WordPress slugs "2.5 mg" as `2-5-mg`, which was read as 2mg, so a 2 mg and a 2.5 mg
+  variation could show each other's certificate. µg / ug now read as mcg (500µg was read as
+  500mg), and a multi-pack such as "10 vials x 5mg" keeps its count (`10x5mg`) instead of
+  sharing a key with a single 10 mg vial.
+- Fix: choosing a size now lists that variation's batches together with the size's batches
+  that are not tied to a variation. Before, any variation-bound batch hid a newer size-only
+  one. Batches bound to a different variation never show.
+- Fix (storefront): a textual purity ("Conforms") or a mass in another unit ("500 mcg") is
+  shown again; it was saved but hidden.
+- Fix: a value longer than its database column (batch, lab, unit, …) is shortened instead
+  of making the whole save fail. A save the database refuses now says so, instead of
+  reporting "That COA no longer exists" (and the REST API answers 500, not 201/200).
+- Fix: purity or mass that is not a number (e.g. "pending" via the REST API) is rejected
+  with a 400 instead of being stored as 0%.
+- Security: saving, deleting, scanning for and backfilling a COA now also require
+  permission to edit that COA's product (and to read a re-read Media Library file), not
+  just the general "edit products" capability. Matters for roles that may edit only their
+  own products, such as marketplace vendors.
+- Fix: the bulk "Read data with AI" now keeps a date it can't read unambiguously as the
+  certificate's own text, as the editor's scan does, instead of dropping it.
+- Fix: clearing the size selection while a certificate is loading no longer shows the
+  previous size's certificate.
+- Fix: the "COA Panel" block can now be added from the block inserter (it had no editor
+  registration).
+- Fix: a date whose day and month are the same (05/05/2026) is no longer treated as ambiguous.
+
 ## 0.3.5
 - Fix: the AI read now finds a date on certificates that print no analysis date. AccuMark, for
   one, prints only a Received and a Published date, so every AccuMark certificate came in undated.

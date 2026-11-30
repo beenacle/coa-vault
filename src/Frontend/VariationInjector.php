@@ -80,7 +80,7 @@ final class VariationInjector
             if (!is_string($value) || $value === '') {
                 continue;
             }
-            if (!preg_match('/\d\s*-?\s*(mcg|mg|kg|g|iu|ml|kit)\b/i', $value)) {
+            if (!preg_match('/\d\s*-?\s*(mcg|µg|μg|ug|mg|kg|g|iu|ml|kit)\b/iu', $value)) {
                 continue;
             }
             $token = Normalize::size_token($value);

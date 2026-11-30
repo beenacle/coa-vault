@@ -24,6 +24,16 @@ final class Block
         if (!function_exists('register_block_type')) {
             return;
         }
+        // The editor half. A block registered only in PHP is never listed in the block
+        // inserter: the editor needs a client-side registerBlockType for it.
+        wp_register_script(
+            'coa-vault-panel-editor',
+            COA_VAULT_URL . 'blocks/coa-panel/editor.js',
+            ['wp-blocks', 'wp-element', 'wp-block-editor', 'wp-components', 'wp-i18n', 'wp-server-side-render'],
+            COA_VAULT_VERSION,
+            true
+        );
+        wp_set_script_translations('coa-vault-panel-editor', 'coa-vault');
         register_block_type(COA_VAULT_PATH . 'blocks/coa-panel', [
             'render_callback' => [$this, 'render'],
         ]);

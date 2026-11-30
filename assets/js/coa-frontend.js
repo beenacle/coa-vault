@@ -73,6 +73,14 @@
     .on('reset_data', 'form.variations_form', function () {
       // Selection cleared — restore the product-level default that was rendered server-side.
       var $wrap = $(this).closest('.product').find('.coa-vault-wrap');
+      // Drop a fetch still in flight for the previous selection, or it would land after
+      // this restore and show that size's certificate with nothing selected.
+      var pending = $wrap.data('coaXhr');
+      if (pending && pending.abort) {
+        $wrap.removeData('coaXhr');
+        pending.abort();
+        $wrap.removeClass('is-loading').attr('aria-busy', 'false');
+      }
       if ($wrap.data('initial') === undefined) {
         return;
       }

@@ -48,12 +48,12 @@ final class CoaController
             ],
             [
                 'methods'             => 'PUT, PATCH',
-                'permission_callback' => [$this, 'can_edit'],
+                'permission_callback' => [$this, 'can_edit_record'],
                 'callback'            => [$this, 'update'],
             ],
             [
                 'methods'             => 'DELETE',
-                'permission_callback' => [$this, 'can_edit'],
+                'permission_callback' => [$this, 'can_edit_record'],
                 'callback'            => [$this, 'destroy'],
             ],
         ]);
@@ -62,6 +62,19 @@ final class CoaController
     public function can_edit(): bool
     {
         return current_user_can('edit_products');
+    }
+
+    /**
+     * edit_products says the user may edit SOME products; a record belongs to one, so it
+     * must be editable too. A missing record passes here and 404s in the callback.
+     */
+    public function can_edit_record(\WP_REST_Request $request): bool
+    {
+        if (!$this->can_edit()) {
+            return false;
+        }
+        $record = $this->records->find((int) $request['id'], false);
+        return $record === null || current_user_can('edit_post', (int) $record['product_id']);
     }
 
     public function index(\WP_REST_Request $request): \WP_REST_Response
@@ -99,11 +112,25 @@ final class CoaController
 
     public function create(\WP_REST_Request $request): \WP_REST_Response
     {
-        [$columns, $chars] = RecordInput::to_columns((array) $request->get_json_params());
+        $in    = (array) $request->get_json_params();
+        $error = RecordInput::validate($in);
+        if ($error !== null) {
+            return new \WP_REST_Response(['message' => $error], 400);
+        }
+        [$columns, $chars] = RecordInput::to_columns($in);
         if ($columns['product_id'] <= 0 || get_post_type($columns['product_id']) !== 'product') {
             return new \WP_REST_Response(['message' => 'product_id must reference an existing product'], 400);
         }
-        $id     = $this->records->save_from_admin(null, $columns, $chars);
+        if (!current_user_can('edit_post', $columns['product_id'])) {
+            return new \WP_REST_Response(['message' => 'Sorry, you are not allowed to edit that product.'], 403);
+        }
+        if (!RecordInput::has_content($columns, $chars)) {
+            return new \WP_REST_Response(['message' => 'Nothing to save: send at least one value or a certificate.'], 400);
+        }
+        $id = $this->records->save_from_admin(null, $columns, $chars);
+        if ($id <= 0) {
+            return new \WP_REST_Response(['message' => 'The database refused to save the record.'], 500);
+        }
         $record = $this->records->find($id, false);
         return new \WP_REST_Response($record !== null ? RecordSchema::public_shape($record) : null, 201);
     }
@@ -118,11 +145,22 @@ final class CoaController
         // Merge the body over the CURRENT record: to_columns() emits every column
         // (absent input becomes ''/null), so mapping the raw body alone would turn
         // a partial PATCH into a silent full-blank of every omitted field.
-        $in = array_merge(self::shaped_to_input($existing), (array) $request->get_json_params());
+        $body  = (array) $request->get_json_params();
+        $error = RecordInput::validate($body);
+        if ($error !== null) {
+            return new \WP_REST_Response(['message' => $error], 400);
+        }
+        $in = array_merge(self::shaped_to_input($existing), $body);
 
         [$columns, $chars] = RecordInput::to_columns($in);
         unset($columns['product_id']); // immutable on update
-        $this->records->save_from_admin($id, $columns, $chars);
+        $saved = $this->records->save_from_admin($id, $columns, $chars);
+        if ($saved === 0) {
+            return new \WP_REST_Response(['message' => 'Not found'], 404);
+        }
+        if ($saved < 0) {
+            return new \WP_REST_Response(['message' => 'The database refused to save the record.'], 500);
+        }
         $record = $this->records->find($id, false);
         return new \WP_REST_Response($record !== null ? RecordSchema::public_shape($record) : null, 200);
     }

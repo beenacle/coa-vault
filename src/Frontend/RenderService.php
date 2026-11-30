@@ -174,7 +174,7 @@ final class RenderService
         // figure rather than as a duplicate row.
         $headline = ['purity' => ['', null], 'mass' => ['', null]];
         foreach ((array) $r['characteristics'] as $c) {
-            if (isset($headline[$c['name']])) {
+            if (self::folds_into_headline($c, $r)) {
                 $headline[$c['name']] = [(string) ($c['spec'] ?? ''), $c['passed'] ?? null];
             }
         }
@@ -187,7 +187,7 @@ final class RenderService
             $facts[] = [__('Mass', 'coa-vault'), self::num($r['mass_mg']) . ' mg', $headline['mass'][0], $headline['mass'][1]];
         }
         foreach ((array) $r['characteristics'] as $c) {
-            if (in_array($c['name'], ['purity', 'mass'], true)) {
+            if (self::folds_into_headline($c, $r)) {
                 continue; // shown via the hot columns above, spec and verdict included
             }
             $spec   = (string) ($c['spec'] ?? '');
@@ -230,6 +230,31 @@ final class RenderService
         return '<li class="coa-vault-item"><details' . ($latest ? ' open' : '') . '>'
             . $summary . $dl . $report
             . '</details></li>';
+    }
+
+    /**
+     * Is this characteristic the headline Purity/Mass figure's own row (kept only for its
+     * spec/verdict)? Only a numeric row in the column's unit is, and only when the column
+     * holds a figure to show it on. A textual purity ("Conforms") or a mass in another
+     * unit ("500 mcg") is NOT — RecordInput keeps those as rows precisely because the
+     * column can't hold them, so they must render as ordinary facts.
+     *
+     * @param array<string,mixed> $c
+     * @param array<string,mixed> $r
+     */
+    private static function folds_into_headline(array $c, array $r): bool
+    {
+        if (!is_float($c['value'] ?? null)) {
+            return false;
+        }
+        $unit = (string) ($c['unit'] ?? '');
+        if ($c['name'] === 'purity') {
+            return $r['purity_pct'] !== null && ($unit === '' || $unit === '%');
+        }
+        if ($c['name'] === 'mass') {
+            return $r['mass_mg'] !== null && ($unit === '' || $unit === 'mg');
+        }
+        return false;
     }
 
     /**

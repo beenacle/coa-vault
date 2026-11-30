@@ -12,6 +12,9 @@ namespace CoaVault\Support;
  */
 final class Normalize
 {
+    /** Size units a token can carry; µg/μg/ug are spellings of mcg. */
+    private const SIZE_UNIT = '(mcg|µg|μg|ug|mg|kg|g|iu|ml|kit)';
+
     /**
      * Canonicalize a size/weight token: "5 MG" | "5mg" | "5 mg" | "10-mg" | 5 → "5mg".
      * Returns '' when there is no parseable size (→ COA applies to the whole product).
@@ -25,22 +28,44 @@ final class Normalize
         if ($s === '') {
             return '';
         }
-        // Drop thousands separators so "1,000mg" canonicalizes to 1000mg, not 1mg
-        // (the [\d.]+ capture below otherwise stops at the comma).
+        $unit = self::SIZE_UNIT;
+        // Drop thousands separators so "1,000mg" canonicalizes to 1000mg, not 1mg.
         $s = preg_replace('/(?<=\d),(?=\d)/', '', $s) ?? $s;
+        // A global attribute's value on a variation is the term SLUG, and WordPress slugs
+        // turn the decimal point into a hyphen ("2.5 mg" → "2-5-mg"). Restore it, or the
+        // slug reads as 2mg and shares a token — and a certificate — with a real 2 mg size.
+        $s = preg_replace('/(?<=\d)-(?=\d+\s*-?\s*' . $unit . '\b)/u', '.', $s) ?? $s;
         // Pure number → assume milligrams (the dominant unit across all sites).
         if (is_numeric($s)) {
             return self::trim_decimal($s) . 'mg';
         }
-        if (preg_match('/([\d.]+)\s*-?\s*(mcg|mg|kg|g|iu|ml|kit)?/u', $s, $m) === 1) {
-            // The unit group is optional: when it doesn't match (a number followed by an
-            // unrecognized unit, e.g. "30 caps") $m[2] is unset, so default to mg here —
-            // testing $m[2] !== '' would both warn and skip the intended default.
-            $unit = !empty($m[2]) ? $m[2] : 'mg';
-            return self::trim_decimal($m[1]) . $unit;
+        // A multi-pack ("10 vials x 5mg", "2 x 5mg") keeps its count, so the kit can't share
+        // a token with a single 10 mg or 5 mg vial.
+        if (preg_match('/(\d+)[\s-]*(?:x|×|\*|vials?|pcs|pieces|pack)[\s-]*(?:x|×|\*|of)?[\s-]*([\d.]*\d)\s*-?\s*' . $unit . '\b/u', $s, $m) === 1
+            && (int) $m[1] > 1) {
+            return $m[1] . 'x' . self::trim_decimal($m[2]) . self::size_unit($m[3]);
+        }
+        // Otherwise the number that carries a unit wins over a bare one before it ("v2 10mg").
+        if (preg_match('/([\d.]*\d)\s*-?\s*' . $unit . '\b/u', $s, $m) === 1) {
+            return self::trim_decimal($m[1]) . self::size_unit($m[2]);
+        }
+        // A number with an unrecognized unit ("30 caps") defaults to mg.
+        if (preg_match('/([\d.]*\d)/', $s, $m) === 1) {
+            return self::trim_decimal($m[1]) . 'mg';
         }
         // Non-numeric size label (rare) — collapse whitespace, keep as-is.
         return preg_replace('/\s+/', '', $s) ?? $s;
+    }
+
+    private static function size_unit(string $unit): string
+    {
+        return in_array($unit, ['µg', 'μg', 'ug'], true) ? 'mcg' : $unit;
+    }
+
+    /** Cut a string to a column's character width (wpdb rejects the whole write otherwise). */
+    public static function clip(string $s, int $max): string
+    {
+        return mb_strlen($s) > $max ? mb_substr($s, 0, $max) : $s;
     }
 
     /**
@@ -212,7 +237,10 @@ final class Normalize
                 $day = $b;
             } elseif ($a <= 12 && $b <= 12) {
                 $order = self::date_order();
-                if ($order === 'dmy') {
+                if ($a === $b) {
+                    $day = $a;                  // 05/05/2026 reads the same either way
+                    $month = $b;
+                } elseif ($order === 'dmy') {
                     $day = $a;
                     $month = $b;
                 } elseif ($order === 'mdy') {

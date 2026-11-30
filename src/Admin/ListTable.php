@@ -76,6 +76,7 @@ final class ListTable extends \WP_List_Table
                 'batch'  => (string) $item['batch'],
                 'lab'    => (string) $item['lab']['label'],
                 'date'   => (string) ($item['analysis_date'] ?? ''),
+                'date_raw' => (string) ($item['analysis_date_raw'] ?? ''),
                 'purity' => $item['purity_pct'],
                 'mass'   => $item['mass_mg'],
                 'verify' => (string) ($item['report']['verify_url'] ?? ''),

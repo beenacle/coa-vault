@@ -18,5 +18,6 @@
       "default": 0
     }
   },
+  "editorScript": "coa-vault-panel-editor",
   "viewScript": "coa-vault-frontend"
 }
