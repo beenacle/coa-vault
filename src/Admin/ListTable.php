@@ -65,7 +65,10 @@ final class ListTable extends \WP_List_Table
         if (!$file_id) {
             return ''; // nothing attached — nothing the AI could read
         }
-        $title = get_the_title((int) $item['product_id']) ?: ('#' . $item['product_id']);
+        // Plain text: get_the_title() returns texturized HTML ("&#8211;"), which the JS
+        // escapes again and would print as the entity code.
+        $title = html_entity_decode(wp_strip_all_tags(get_the_title((int) $item['product_id'])), ENT_QUOTES, 'UTF-8')
+            ?: ('#' . $item['product_id']);
         $size  = (string) $item['size_token'];
         $data  = [
             'id'         => (int) $item['id'],

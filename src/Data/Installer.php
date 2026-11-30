@@ -42,15 +42,47 @@ final class Installer
         restore_current_blog();
     }
 
-    /** Run on every boot; cheap no-op once the stored version matches the code. */
+    /** Transient holding the last failed install's database error; retries wait on it. */
+    private const FAILED = 'coa_vault_install_failed';
+
+    /**
+     * Run on every boot; cheap no-op once the stored version matches the code. After a
+     * failed install (no CREATE/ALTER privilege) it retries hourly rather than running
+     * dbDelta on every request, and admins see why.
+     */
     public static function maybe_upgrade(): void
     {
-        if (get_option('coa_vault_db_version') !== COA_VAULT_DB_VERSION) {
-            self::install();
+        if (get_option('coa_vault_db_version') === COA_VAULT_DB_VERSION) {
+            return;
+        }
+        if (get_transient(self::FAILED) !== false) {
+            return;
+        }
+        if (!self::install()) {
+            global $wpdb;
+            set_transient(self::FAILED, (string) ($wpdb->last_error ?: 'unknown error'), HOUR_IN_SECONDS);
         }
     }
 
-    private static function install(): void
+    /** admin_notices: say the tables could not be created/updated, once a failure is cached. */
+    public static function failure_notice(): void
+    {
+        $error = get_transient(self::FAILED);
+        if ($error === false || !current_user_can('manage_options')) {
+            return;
+        }
+        printf(
+            '<div class="notice notice-error"><p>%s</p></div>',
+            esc_html(sprintf(
+                /* translators: %s: the database error message */
+                __('COA Vault could not create or update its database tables (%s). Certificates cannot be saved until it can. Check that the database user has the CREATE and ALTER privileges; COA Vault retries every hour.', 'coa-vault'),
+                (string) $error
+            ))
+        );
+    }
+
+    /** @return bool True once the tables and this version's columns exist. */
+    private static function install(): bool
     {
         require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 
@@ -64,7 +96,7 @@ final class Installer
         global $wpdb;
         foreach ([Schema::records_table(), Schema::characteristics_table(), Schema::aliases_table()] as $table) {
             if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $table)) !== $table) {
-                return;
+                return false;
             }
         }
 
@@ -74,9 +106,11 @@ final class Installer
         // maybe_upgrade() never retries, silently dropping every characteristic written.
         $chars = Schema::characteristics_table();
         if ($wpdb->get_var($wpdb->prepare("SHOW COLUMNS FROM {$chars} LIKE %s", 'spec_text')) !== 'spec_text') {
-            return;
+            return false;
         }
 
         update_option('coa_vault_db_version', COA_VAULT_DB_VERSION, true);
+        delete_transient(self::FAILED);
+        return true;
     }
 }

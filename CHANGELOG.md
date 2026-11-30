@@ -3,6 +3,28 @@
 Notable changes to COA Vault. Each version is a GitHub Release; the same log (released
 versions) is in `readme.txt` for WordPress.
 
+## 0.3.7
+- Fix: sizes are listed in weight order (500mcg, 2.5mg, 5mg, 10mg, 1g) on the product page
+  and the archive. Before, 10mg came before 2.5mg and 500mcg came last.
+- Security: COAs of password-protected products are no longer listed in the public REST
+  API or the `[coa_vault all="true"]` archive; on the product itself they show once the
+  visitor has entered the password.
+- Fix: the automatic panel is no longer skipped because another product's panel (e.g. a
+  header or sidebar shortcode) was placed earlier on the page.
+- Fix (REST): `size` accepts the label as well as the token (`10 mg`, `10-mg`), and
+  `GET /products/{id}/coas?latest=1` returns the newest batch of each size. A PATCH that
+  sets `report_file_id` to null now detaches the file.
+- Fix: a report file id that isn't a Media Library attachment is no longer stored as the
+  certificate.
+- Fix (admin): the "Applies to" list shows sizes as named ("2.5 mg") instead of their
+  slugs ("2-5-mg"); editing a COA whose size label contains a quote works; product titles
+  in the bulk AI read no longer show codes like `&#8211;`.
+- New: COA → Settings can remove a saved Anthropic key.
+- Fix: the AI read gets up to two minutes instead of 30 seconds, and when it fails the scan
+  says why (timed out, key rejected, file too large) instead of looking like an empty read.
+- Fix: when COA Vault can't create or update its tables (missing CREATE / ALTER privilege),
+  it retries hourly instead of on every request, and administrators see a notice saying so.
+
 ## 0.3.6
 - Fix: a size stored as a global attribute's term slug no longer loses its decimal point.
   WordPress slugs "2.5 mg" as `2-5-mg`, which was read as 2mg, so a 2 mg and a 2.5 mg

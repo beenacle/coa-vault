@@ -150,7 +150,14 @@ final class CoaController
         if ($error !== null) {
             return new \WP_REST_Response(['message' => $error], 400);
         }
-        $in = array_merge(self::shaped_to_input($existing), $body);
+        $base = self::shaped_to_input($existing);
+        // Detaching the file: the merged base still carries its URL, which
+        // Report::resolve() maps straight back to the same attachment — drop it too,
+        // unless the body brings a URL of its own.
+        if (array_key_exists('report_file_id', $body) && empty($body['report_file_id']) && !array_key_exists('report_url', $body)) {
+            $base['report_url'] = '';
+        }
+        $in = array_merge($base, $body);
 
         [$columns, $chars] = RecordInput::to_columns($in);
         unset($columns['product_id']); // immutable on update

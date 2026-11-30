@@ -20,6 +20,9 @@ use CoaVault\Support\Report;
  */
 final class ScanController
 {
+    /** Why the AI read failed this request ('' if it worked or was not attempted). */
+    private string $ai_error = '';
+
     private const MAX_BYTES = 15 * 1024 * 1024; // cap the payload sent to the API
     private const ALLOWED   = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'];
 
@@ -218,6 +221,16 @@ final class ScanController
             ));
         }
 
+        // An AI read that was attempted and failed says why, instead of looking like a
+        // certificate with nothing on it.
+        if ($this->ai_error !== '') {
+            $warning = trim($warning . ' ' . sprintf(
+                /* translators: %s: reason, e.g. "the AI request timed out" */
+                __('The AI read did not work: %s. The file is attached — enter the figures yourself, or try “Re-read data” later.', 'coa-vault'),
+                $this->ai_error
+            ));
+        }
+
         wp_send_json_success([
             'prefill' => $prefill,
             'ai_used' => $fields !== [],
@@ -238,14 +251,23 @@ final class ScanController
             return [];
         }
         $path = get_attached_file($attachment_id);
-        if (!is_string($path) || !is_readable($path) || filesize($path) > self::MAX_BYTES) {
+        if (!is_string($path) || !is_readable($path)) {
+            $this->ai_error = __('the file could not be read from the server', 'coa-vault');
+            return [];
+        }
+        if (filesize($path) > self::MAX_BYTES) {
+            $this->ai_error = __('the file is too large for the AI to read', 'coa-vault');
             return [];
         }
         $bytes = file_get_contents($path);
         if ($bytes === false) {
+            $this->ai_error = __('the file could not be read from the server', 'coa-vault');
             return [];
         }
-        return (new ClaudeClient(Settings::anthropic_key()))->extract($bytes, $mime);
+        $client = new ClaudeClient(Settings::anthropic_key());
+        $fields = $client->extract($bytes, $mime);
+        $this->ai_error = $client->last_error();
+        return $fields;
     }
 
     /**

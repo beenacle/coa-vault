@@ -16,6 +16,15 @@ final class RenderService
     /** @var array<int,array<string,string>> product_id => [size_token => store's size label] */
     private array $size_labels = [];
 
+    /** @var array<int,true> products whose panel was placed this request */
+    private static array $rendered = [];
+
+    /** Was this product's COA panel already placed on the page (shortcode, block, …)? */
+    public static function was_rendered(int $product_id): bool
+    {
+        return isset(self::$rendered[$product_id]);
+    }
+
     public function __construct(private CoaRepository $records)
     {
     }
@@ -25,7 +34,8 @@ final class RenderService
     {
         // Mark that a COA panel was placed this request, so the opt-out auto-injector
         // won't emit a duplicate when a shortcode/block already rendered one.
-        do_action('coa_vault_rendered');
+        self::$rendered[$product_id] = true;
+        do_action('coa_vault_rendered', $product_id);
         self::enqueue_assets();
 
         // ALL of the product's records, not just product-level ones: a variable

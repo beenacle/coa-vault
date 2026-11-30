@@ -39,8 +39,9 @@ final class AutoInject
             return;
         }
         // Belt-and-suspenders for a panel rendered BEFORE this hook (e.g. the short
-        // description): render_for_product() fires `coa_vault_rendered`.
-        if (did_action('coa_vault_rendered')) {
+        // description). Keyed by product: another product's panel earlier on the page (a
+        // header or sidebar shortcode) must not suppress this one.
+        if (RenderService::was_rendered($product->get_id())) {
             return;
         }
         echo $this->renderer->render_for_product($product->get_id()); // phpcs:ignore WordPress.Security.EscapeOutput

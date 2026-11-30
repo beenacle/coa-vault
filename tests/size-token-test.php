@@ -41,7 +41,16 @@ namespace {
         ['25/03/2026', '2026-03-25'],
     ];
 
+    // Display order: whole-product first, masses by weight, then other units, then labels.
+    $order_in   = ['10mg', '', '1g', '500mcg', '2.5mg', '10ml', '2x5mg', 'large', '5mg'];
+    $order_want = ['', '500mcg', '2.5mg', '5mg', '2x5mg', '10mg', '1g', '10ml', 'large'];
+
     $fail = 0;
+    $sorted = $order_in;
+    usort($sorted, static fn ($a, $b) => Normalize::size_sort_key($a) <=> Normalize::size_sort_key($b));
+    $ok = $sorted === $order_want;
+    $fail += $ok ? 0 : 1;
+    printf("  %s  sort %s\n", $ok ? 'PASS' : 'FAIL', implode(', ', array_map(static fn ($t) => $t === '' ? '(all)' : $t, $sorted)));
     foreach ($cases as [$in, $want]) {
         $got = Normalize::size_token($in);
         $ok  = $got === $want;

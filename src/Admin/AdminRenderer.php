@@ -83,6 +83,21 @@ final class AdminRenderer
         </table>';
     }
 
+    /**
+     * The size as shoppers see it ("2.5 mg"). A global attribute's stored value is its term
+     * SLUG ("2-5-mg"); the variation's get_attribute() gives the term name instead.
+     */
+    private static function size_label(\CoaVault\Data\SizeAlias $alias): string
+    {
+        if (!$alias->variation_id || $alias->attribute_slug === '' || !function_exists('wc_get_product')) {
+            return '';
+        }
+        $variation = wc_get_product($alias->variation_id);
+        return $variation instanceof \WC_Product
+            ? trim(wp_strip_all_tags((string) $variation->get_attribute($alias->attribute_slug)))
+            : '';
+    }
+
     public function render_form(int $product_id): string
     {
         // Lab is a free-text field with suggestions (a <datalist>): the standard labs
@@ -105,7 +120,7 @@ final class AdminRenderer
         // Simple products (no size variations) get only the whole-product option.
         $sizes = '<option value="" data-variation-id="">' . esc_html__('Whole product (all sizes)', 'coa-vault') . '</option>';
         foreach ($this->aliases->for_product($product_id) as $token => $alias) {
-            $label  = $alias->term_value !== '' ? $alias->term_value : $token;
+            $label  = self::size_label($alias) ?: ($alias->term_value !== '' ? $alias->term_value : $token);
             $sizes .= sprintf(
                 '<option value="%s" data-variation-id="%s">%s</option>',
                 esc_attr($token),

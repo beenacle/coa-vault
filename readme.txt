@@ -4,7 +4,7 @@ Tags: woocommerce, certificate of analysis, coa, lab results, certificate
 Requires at least: 6.4
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.3.6
+Stable tag: 0.3.7
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -102,6 +102,15 @@ enabling the feature. Defining `COA_VAULT_ANTHROPIC_KEY` in
 `wp-config.php` keeps the key out of the database.
 
 == Changelog ==
+
+= 0.3.7 =
+* Fix: sizes listed in weight order (500mcg, 2.5mg, 10mg, 1g).
+* Security: password-protected products' COAs are no longer public in the REST API or archive.
+* Fix: the automatic panel isn't skipped because another product's panel is on the page.
+* Fix (REST): `size` accepts labels; `?latest=1` works without a size; PATCH can detach a file.
+* Fix: the "Applies to" list shows size names; small admin display fixes.
+* New: remove a saved Anthropic key in Settings; AI reads get two minutes and say why they fail.
+* Fix: a failed table install retries hourly and shows an admin notice.
 
 = 0.3.6 =
 * Fix: a variable product's decimal sizes (2.5 mg) no longer share a certificate with the
@@ -284,6 +293,9 @@ enabling the feature. Defining `COA_VAULT_ANTHROPIC_KEY` in
   self-updater. Legacy import lives in a separate companion plugin.
 
 == Upgrade Notice ==
+
+= 0.3.7 =
+Keeps password-protected products' certificates private, orders sizes by weight, and makes AI read failures visible.
 
 = 0.3.6 =
 Fixes stores with decimal or microgram sizes showing the wrong size's certificate, and limits
