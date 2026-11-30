@@ -27,11 +27,15 @@ final class RecordInput
      */
     public static function validate(array $in): ?string
     {
-        foreach (['purity_pct' => self::PURITY_MAX, 'mass_mg' => self::MASS_MAX] as $key => $max) {
+        $fields = [
+            'purity_pct' => [__('Purity %', 'coa-vault'), self::PURITY_MAX],
+            'mass_mg'    => [__('Mass mg', 'coa-vault'), self::MASS_MAX],
+        ];
+        foreach ($fields as $key => [$label, $max]) {
             $v = $in[$key] ?? null;
             if ($v !== null && $v !== '' && self::figure($v, $max) === null) {
-                /* translators: 1: field name, 2: allowed maximum */
-                return sprintf(__('%1$s must be a number from 0 to %2$s.', 'coa-vault'), $key, (string) $max);
+                /* translators: 1: field label, 2: request key, 3: allowed maximum */
+                return sprintf(__('%1$s (%2$s) must be a number from 0 to %3$s.', 'coa-vault'), $label, $key, number_format_i18n($max));
             }
         }
         return null;
@@ -90,9 +94,12 @@ final class RecordInput
             $lab       = Normalize::lab($lab_label);
             $lab_slug  = $lab['slug'];
             $lab_label = $lab['label'];
-        } else {
-            // An unknown slug with no label names nothing we can show or verify.
-            $lab_slug = '';
+        } elseif ($lab_slug !== '') {
+            // A slug outside the vocabulary with no label: read it like typed lab text
+            // ("Janoshik" → janoshik), never store the raw value as a slug.
+            $lab       = Normalize::lab(str_replace(['_', '-'], ' ', sanitize_text_field($lab_slug)));
+            $lab_slug  = $lab['slug'];
+            $lab_label = $lab['label'];
         }
 
         $submitted_date = (string) ($in['analysis_date'] ?? '');

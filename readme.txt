@@ -4,7 +4,7 @@ Tags: woocommerce, certificate of analysis, coa, lab results, certificate
 Requires at least: 6.4
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.3.5
+Stable tag: 0.3.6
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -102,6 +102,20 @@ enabling the feature. Defining `COA_VAULT_ANTHROPIC_KEY` in
 `wp-config.php` keeps the key out of the database.
 
 == Changelog ==
+
+= 0.3.6 =
+* Fix: a variable product's decimal sizes (2.5 mg) no longer share a certificate with the
+  whole-number size (2 mg); µg reads as mcg, and a multi-pack keeps its own certificate.
+* Fix: choosing a size lists all of that size's batches, not only the ones tied to the
+  variation; another variation's batches never show.
+* Fix: a text purity ("Conforms") or a mass in another unit is shown on the storefront again.
+* Fix: an over-long value no longer makes a save fail; a refused save now says so.
+* Fix: purity / mass that isn't a number is rejected instead of stored as 0%.
+* Security: editing, deleting, scanning and backfilling a COA require permission to edit
+  its product, not just "edit products" in general.
+* Fix: the bulk AI read keeps an ambiguous date as printed; clearing the size while a
+  certificate loads no longer shows the old size's; the COA Panel block can be inserted;
+  05/05/2026-style dates are read.
 
 = 0.3.5 =
 * Fix: certificates that print no analysis date (AccuMark prints only Received and Published) now
@@ -270,6 +284,10 @@ enabling the feature. Defining `COA_VAULT_ANTHROPIC_KEY` in
   self-updater. Legacy import lives in a separate companion plugin.
 
 == Upgrade Notice ==
+
+= 0.3.6 =
+Fixes stores with decimal or microgram sizes showing the wrong size's certificate, and limits
+COA edits to users who can edit the product. Recommended for all sites.
 
 = 0.3.4 =
 The AI reading no longer guesses ambiguous certificate dates (06/04/2026); they are kept as text

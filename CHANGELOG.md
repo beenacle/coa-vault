@@ -3,7 +3,7 @@
 Notable changes to COA Vault. Each version is a GitHub Release; the same log (released
 versions) is in `readme.txt` for WordPress.
 
-## Unreleased
+## 0.3.6
 - Fix: a size stored as a global attribute's term slug no longer loses its decimal point.
   WordPress slugs "2.5 mg" as `2-5-mg`, which was read as 2mg, so a 2 mg and a 2.5 mg
   variation could show each other's certificate. µg / ug now read as mcg (500µg was read as
