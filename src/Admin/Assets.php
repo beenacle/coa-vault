@@ -57,6 +57,7 @@ final class Assets
                     'applyFail'     => __('Could not save. Try again.', 'coa-vault'),
                     'close'         => __('Close', 'coa-vault'),
                     'chars'         => __('+%d characteristics', 'coa-vault'),
+                    'dateRaw'       => __('(kept as printed — date left unset)', 'coa-vault'),
                     'cols'          => [
                         'product' => __('Product', 'coa-vault'),
                         'batch'   => __('Batch', 'coa-vault'),

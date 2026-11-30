@@ -15,6 +15,64 @@ use CoaVault\Support\Vocab;
  */
 final class RecordInput
 {
+    /** Upper bounds that fit the purity_pct decimal(7,4) / mass_mg decimal(10,4) columns. */
+    public const PURITY_MAX = 100.0;
+    public const MASS_MAX   = 999999.0;
+
+    /**
+     * Reject figures that are present but not usable, so a REST client hears about
+     * "purity_pct": "pending" instead of it being dropped. Null when the input is fine.
+     *
+     * @param array<string,mixed> $in
+     */
+    public static function validate(array $in): ?string
+    {
+        foreach (['purity_pct' => self::PURITY_MAX, 'mass_mg' => self::MASS_MAX] as $key => $max) {
+            $v = $in[$key] ?? null;
+            if ($v !== null && $v !== '' && self::figure($v, $max) === null) {
+                /* translators: 1: field name, 2: allowed maximum */
+                return sprintf(__('%1$s must be a number from 0 to %2$s.', 'coa-vault'), $key, (string) $max);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A measured figure within [0, $max], or null when absent, non-numeric or out of range.
+     *
+     * @param mixed $v
+     */
+    private static function figure($v, float $max): ?float
+    {
+        if ($v === null || $v === '' || is_bool($v) || is_array($v)) {
+            return null;
+        }
+        $n = Normalize::decimal((string) $v);
+        return $n !== null && $n >= 0 && $n <= $max ? $n : null;
+    }
+
+    /**
+     * Does a mapped record carry anything worth storing? (A blank submit would save an
+     * all-"—" row.)
+     *
+     * @param array<string,mixed> $columns
+     * @param array<int,array<string,mixed>> $chars
+     */
+    public static function has_content(array $columns, array $chars): bool
+    {
+        return ($columns['batch'] ?? '') !== '' || ($columns['lab_label'] ?? '') !== ''
+            || ($columns['analysis_date'] ?? null) !== null || ($columns['analysis_date_raw'] ?? '') !== ''
+            || ($columns['purity_pct'] ?? null) !== null || ($columns['mass_mg'] ?? null) !== null
+            || ($columns['report_file_id'] ?? null) !== null || ($columns['report_url'] ?? '') !== ''
+            || ($columns['verify_url'] ?? '') !== '' || $chars !== [];
+    }
+
+    /** A URL that fits its varchar(2048) column, else '' — a truncated link would be broken. */
+    private static function url(string $url): string
+    {
+        return strlen($url) <= 2048 ? $url : '';
+    }
+
     /**
      * @param array<string,mixed> $in
      * @return array{0:array<string,mixed>,1:array<int,array<string,mixed>>} [columns, characteristics]
@@ -32,6 +90,9 @@ final class RecordInput
             $lab       = Normalize::lab($lab_label);
             $lab_slug  = $lab['slug'];
             $lab_label = $lab['label'];
+        } else {
+            // An unknown slug with no label names nothing we can show or verify.
+            $lab_slug = '';
         }
 
         $submitted_date = (string) ($in['analysis_date'] ?? '');
@@ -79,11 +140,15 @@ final class RecordInput
 
             $chars[] = $row;
         }
-        if (isset($in['purity_pct']) && $in['purity_pct'] !== '') {
-            $purity = (float) $in['purity_pct'];
+        // Non-numeric or out-of-range input never becomes a stored 0 (validate() lets the
+        // REST layer reject it outright; here it is simply not a figure).
+        $purity_in = self::figure($in['purity_pct'] ?? null, self::PURITY_MAX);
+        if ($purity_in !== null) {
+            $purity = $purity_in;
         }
-        if (isset($in['mass_mg']) && $in['mass_mg'] !== '') {
-            $mass = (float) $in['mass_mg'];
+        $mass_in = self::figure($in['mass_mg'] ?? null, self::MASS_MAX);
+        if ($mass_in !== null) {
+            $mass = $mass_in;
         }
 
         $product_id  = (int) ($in['product_id'] ?? 0);
@@ -93,18 +158,20 @@ final class RecordInput
         $columns = [
             'product_id'        => $product_id,
             'variation_id'      => isset($in['variation_id']) && $in['variation_id'] !== '' ? (int) $in['variation_id'] : null,
-            'size_token'        => $size,
-            'batch'             => sanitize_text_field((string) ($in['batch'] ?? '')),
+            // Clipped to the column widths in Schema: wpdb rejects the WHOLE row when one
+            // value is too long, so an over-long field must not sink the save.
+            'size_token'        => Normalize::clip($size, 32),
+            'batch'             => Normalize::clip(sanitize_text_field((string) ($in['batch'] ?? '')), 190),
             'batch_inferred'    => 0,
-            'lab_slug'          => $lab_slug,
-            'lab_label'         => sanitize_text_field($lab_label),
+            'lab_slug'          => Normalize::clip($lab_slug, 64),
+            'lab_label'         => Normalize::clip(sanitize_text_field($lab_label), 128),
             'analysis_date'     => $iso,
-            'analysis_date_raw' => $raw_kept,
+            'analysis_date_raw' => Normalize::clip($raw_kept, 64),
             'purity_pct'        => $purity,
             'mass_mg'           => $mass,
             'report_file_id'    => $resolved['file_id'],
-            'report_url'        => esc_url_raw($resolved['url']),
-            'verify_url'        => esc_url_raw((string) ($in['verify_url'] ?? '')),
+            'report_url'        => self::url(esc_url_raw($resolved['url'])),
+            'verify_url'        => self::url(esc_url_raw((string) ($in['verify_url'] ?? ''))),
             'report_kind'       => $resolved['kind'],
             'sort_order'        => (int) ($in['sort_order'] ?? 0),
             // A whole-product COA on a VARIABLE product applies to every size — flag it so
@@ -130,16 +197,16 @@ final class RecordInput
         if ($name === '' && $val === '') {
             return null;
         }
-        $num = is_numeric($val) ? (float) $val : null;
+        $num = is_numeric($val) && abs((float) $val) < 1e12 ? (float) $val : null; // decimal(18,6)
         return [
-            'name_slug'  => Normalize::name_slug($name),
-            'name_label' => $name,
+            'name_slug'  => Normalize::clip(Normalize::name_slug($name), 64),
+            'name_label' => Normalize::clip($name, 128),
             'value_num'  => $num,
-            'value_text' => $num === null ? self::plain_text($val) : '',
-            'unit'       => Normalize::unit(sanitize_text_field((string) ($c['unit'] ?? ''))),
+            'value_text' => $num === null ? Normalize::clip(self::plain_text($val), 255) : '',
+            'unit'       => Normalize::clip(Normalize::unit(sanitize_text_field((string) ($c['unit'] ?? ''))), 16),
             // The certificate's stated limit for this test (">98%", "<5 EU/vial") and
             // its pass/fail verdict — kept verbatim; a limit is a range, not a number.
-            'spec_text'  => self::plain_text((string) ($c['spec'] ?? $c['spec_text'] ?? '')),
+            'spec_text'  => Normalize::clip(self::plain_text((string) ($c['spec'] ?? $c['spec_text'] ?? '')), 190),
             'passed'     => self::tri_state($c['passed'] ?? null),
         ];
     }
@@ -210,10 +277,11 @@ final class RecordInput
             return null;
         }
         $unit = (string) $row['unit'];
-        if ($row['name_slug'] === 'purity' && ($unit === '' || $unit === '%')) {
+        $num  = (float) $row['value_num'];
+        if ($row['name_slug'] === 'purity' && ($unit === '' || $unit === '%') && $num >= 0 && $num <= self::PURITY_MAX) {
             return 'purity';
         }
-        if ($row['name_slug'] === 'mass' && ($unit === '' || $unit === 'mg')) {
+        if ($row['name_slug'] === 'mass' && ($unit === '' || $unit === 'mg') && $num >= 0 && $num <= self::MASS_MAX) {
             return 'mass';
         }
         return null;

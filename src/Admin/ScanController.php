@@ -34,12 +34,24 @@ final class ScanController
             wp_send_json_error(['message' => __('Not allowed.', 'coa-vault')], 403);
         }
 
+        // The size match below reads this product's variations — only for a product the
+        // user may edit (edit_products alone covers SOME products, not every one).
+        $product_id = isset($_POST['product_id']) ? (int) $_POST['product_id'] : 0; // phpcs:ignore WordPress.Security
+        if ($product_id > 0 && !current_user_can('edit_post', $product_id)) {
+            wp_send_json_error(['message' => __('Not allowed.', 'coa-vault')], 403);
+        }
+
         $attachment_id = isset($_POST['attachment_id']) ? (int) $_POST['attachment_id'] : 0; // phpcs:ignore WordPress.Security
         if ($attachment_id > 0) {
             // Re-read a file already in the Media Library (picked via wp.media).
             if (get_post_type($attachment_id) !== 'attachment'
                 || !in_array((string) get_post_mime_type($attachment_id), self::ALLOWED, true)) {
                 wp_send_json_error(['message' => __('Pick an image or PDF from the Media Library.', 'coa-vault')], 400);
+            }
+            // Its contents go to the AI and its URL comes back: a file the user can't
+            // read (e.g. attached to another seller's private product) stays out.
+            if (!current_user_can('read_post', $attachment_id)) {
+                wp_send_json_error(['message' => __('Not allowed.', 'coa-vault')], 403);
             }
         } else {
             // Freshly uploaded file: validate, then sideload into the Media Library.
@@ -146,7 +158,6 @@ final class ScanController
         // Match the certificate's labelled size to one of THIS product's real
         // variations, so the "Applies to" dropdown pre-selects the right size.
         // Only set it when a variation genuinely matches, else leave whole-product.
-        $product_id   = isset($_POST['product_id']) ? (int) $_POST['product_id'] : 0; // phpcs:ignore WordPress.Security
         $size_token   = Normalize::size_token((string) ($fields['size'] ?? ''));
         $variation_id = null;
         if ($product_id > 0 && $size_token !== '') {

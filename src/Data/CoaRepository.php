@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace CoaVault\Data;
 
+use CoaVault\Support\Normalize;
+
 /**
  * CRUD + queries for COA records and their characteristics. All table access for
  * COA data goes through here — nothing else reaches around to $wpdb.
@@ -13,6 +15,9 @@ namespace CoaVault\Data;
  */
 final class CoaRepository
 {
+    /** save_from_admin(): the database refused the write (as opposed to 0, record gone). */
+    public const SAVE_FAILED = -1;
+
     /**
      * Idempotent upsert keyed on source_hash. Re-running a migration updates the
      * existing row in place and fully replaces its characteristics.
@@ -43,7 +48,9 @@ final class CoaRepository
                 return (int) $existing->id;
             }
             $coa_id = (int) $existing->id;
-            $wpdb->update($records, $row, ['id' => $coa_id]);
+            if ($wpdb->update($records, $row, ['id' => $coa_id]) === false) {
+                return 0; // refused — keep the stored characteristics rather than orphan new ones
+            }
             $wpdb->delete($chars, ['coa_id' => $coa_id]);
         } else {
             $row['created_at'] = $now;
@@ -67,12 +74,12 @@ final class CoaRepository
         foreach ($record->characteristics as $c) {
             $wpdb->insert($chars, [
                 'coa_id'     => $coa_id,
-                'name_slug'  => $c->name_slug,
-                'name_label' => $c->name_label,
+                'name_slug'  => Normalize::clip($c->name_slug, 64),
+                'name_label' => Normalize::clip($c->name_label, 128),
                 'value_num'  => $c->value_num,
-                'value_text' => $c->value_text,
-                'unit'       => $c->unit,
-                'spec_text'  => $c->spec_text,
+                'value_text' => Normalize::clip($c->value_text, 255),
+                'unit'       => Normalize::clip($c->unit, 16),
+                'spec_text'  => Normalize::clip($c->spec_text, 190),
                 'passed'     => $c->passed === null ? null : (int) $c->passed,
                 'position'   => $c->position !== 0 ? $c->position : $position,
             ]);
@@ -193,13 +200,27 @@ final class CoaRepository
         $rows = [];
 
         if ($variation_id) {
+            // The variation's own records AND the size's unbound ones, together: taking the
+            // variation matches alone hid a newer size-only batch (e.g. a migrated one) as
+            // soon as any record carried the variation id. Records bound to ANOTHER live
+            // variation stay out, so two sizes sharing a token never swap certificates.
+            $cond   = 'variation_id = %d';
+            $params = [$product_id, $variation_id];
+            if ($size_token !== null && $size_token !== '') {
+                $others = array_values(array_diff(self::live_variation_ids($product_id), [$variation_id]));
+                $cond  .= ' OR (size_token = %s';
+                $params[] = $size_token;
+                if ($others !== []) {
+                    $cond  .= ' AND (variation_id IS NULL OR variation_id NOT IN (' . implode(',', array_fill(0, count($others), '%d')) . '))';
+                    $params = array_merge($params, $others);
+                }
+                $cond .= ')';
+            }
             $rows = $wpdb->get_results($wpdb->prepare(
-                "SELECT * FROM {$t} WHERE product_id = %d AND variation_id = %d AND source_present = 1 ORDER BY analysis_date DESC, id DESC",
-                $product_id,
-                $variation_id
+                "SELECT * FROM {$t} WHERE product_id = %d AND source_present = 1 AND ({$cond}) ORDER BY analysis_date DESC, id DESC",
+                ...$params
             ));
-        }
-        if (!$rows && $size_token !== null && $size_token !== '') {
+        } elseif ($size_token !== null && $size_token !== '') {
             $rows = $wpdb->get_results($wpdb->prepare(
                 "SELECT * FROM {$t} WHERE product_id = %d AND size_token = %s AND source_present = 1 ORDER BY analysis_date DESC, id DESC",
                 $product_id,
@@ -215,6 +236,18 @@ final class CoaRepository
 
         $hydrated = $this->hydrate_many($rows);
         return $latest_only && $hydrated ? [$hydrated[0]] : $hydrated;
+    }
+
+    /** @return int[] ids of a variable product's variations (all statuses). */
+    private static function live_variation_ids(int $product_id): array
+    {
+        if (!function_exists('wc_get_product')) {
+            return [];
+        }
+        $product = wc_get_product($product_id);
+        return $product instanceof \WC_Product && $product->is_type('variable')
+            ? array_map('intval', $product->get_children())
+            : [];
     }
 
     /** @return array<string,mixed>|null */
@@ -439,8 +472,9 @@ final class CoaRepository
     /**
      * @param array<string,mixed> $columns
      * @param array<int,array<string,mixed>> $characteristics
-     * @return int The record id, or 0 when an edit targeted a record that no longer
-     *             exists (deleted in another tab) — callers should surface that.
+     * @return int The record id; 0 when an edit targeted a record that no longer exists
+     *             (deleted in another tab); SAVE_FAILED when the database refused the write.
+     *             Characteristics are only touched once the record row is written.
      */
     public function save_from_admin(?int $id, array $columns, array $characteristics): int
     {
@@ -462,7 +496,9 @@ final class CoaRepository
             // A hand-edit takes ownership: mark the record manual so a migration
             // re-run (keyed on source_hash) won't revert the admin's correction.
             $columns['source_type'] = 'manual';
-            $wpdb->update($records, $columns, ['id' => $id]);
+            if ($wpdb->update($records, $columns, ['id' => $id]) === false) {
+                return self::SAVE_FAILED;
+            }
             $wpdb->delete($chars, ['coa_id' => $id]);
             $coa_id = $id;
         } else {
@@ -470,7 +506,11 @@ final class CoaRepository
             $columns['source_type'] = 'manual';
             $columns['source_hash'] = sha1('manual:' . uniqid('', true));
             $columns['created_at']  = $now;
-            $wpdb->insert($records, $columns);
+            // On failure insert_id is NOT reset — it still holds whatever this request
+            // inserted last — so it must never be read without checking the result.
+            if ($wpdb->insert($records, $columns) === false) {
+                return self::SAVE_FAILED;
+            }
             $coa_id = (int) $wpdb->insert_id;
         }
 
@@ -500,14 +540,17 @@ final class CoaRepository
      *
      * @param array<string,mixed> $columns Pre-normalized column => value.
      * @param array<int,array<string,mixed>> $characteristics Rows shaped like save_from_admin()'s.
+     * @return bool False when the database refused the column update.
      */
-    public function backfill(int $id, array $columns, array $characteristics = []): void
+    public function backfill(int $id, array $columns, array $characteristics = []): bool
     {
         global $wpdb;
 
         if ($columns !== []) {
             $columns['updated_at'] = current_time('mysql', true);
-            $wpdb->update(Schema::records_table(), $columns, ['id' => $id]);
+            if ($wpdb->update(Schema::records_table(), $columns, ['id' => $id]) === false) {
+                return false;
+            }
         }
 
         // Re-check emptiness at write time: two admins applying the same review
@@ -517,7 +560,7 @@ final class CoaRepository
             $ct  = Schema::characteristics_table();
             $has = (int) $wpdb->get_var($wpdb->prepare("SELECT 1 FROM {$ct} WHERE coa_id = %d LIMIT 1", $id));
             if ($has === 1) {
-                return;
+                return true;
             }
         }
 
@@ -535,6 +578,7 @@ final class CoaRepository
                 'position'   => $position++,
             ]);
         }
+        return true;
     }
 
     public function delete(int $id): void

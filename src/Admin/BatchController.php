@@ -32,34 +32,47 @@ final class BatchController
         $this->guard();
 
         $input = (array) wp_unslash($_POST['coa'] ?? []); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+        $error = RecordInput::validate($input);
+        if ($error !== null) {
+            wp_send_json_error(['message' => $error], 400);
+        }
         [$columns, $chars] = RecordInput::to_columns($input);
-
-        if ($columns['product_id'] <= 0) {
-            wp_send_json_error(['message' => __('Missing product.', 'coa-vault')], 400);
-        }
-
-        // A completely empty submit (stray click on the blank form) would store an
-        // all-"—" row; require at least one substantive value.
-        $has_content = $columns['batch'] !== '' || $columns['lab_label'] !== ''
-            || $columns['analysis_date'] !== null || $columns['purity_pct'] !== null
-            || $columns['mass_mg'] !== null || $columns['report_file_id'] !== null
-            || $columns['report_url'] !== '' || $columns['verify_url'] !== '' || $chars !== [];
-        if (!$has_content) {
-            wp_send_json_error(['message' => __('Nothing to save — add at least one value or a certificate.', 'coa-vault')], 400);
-        }
 
         $id = isset($input['id']) && $input['id'] !== '' ? (int) $input['id'] : null;
         if ($id !== null) {
+            // An edit belongs to the product the record is stored under, not whatever
+            // product_id the request names — authorize against that one.
+            $existing = $this->records->find($id, false);
+            if ($existing === null) {
+                // Stale edit: the record was deleted elsewhere (another tab/user).
+                wp_send_json_error(['message' => __('That COA no longer exists — it may have been deleted. Reload the page.', 'coa-vault')], 409);
+            }
+            $product_id = (int) $existing['product_id'];
             unset($columns['product_id']); // immutable on edit
+        } else {
+            $product_id = (int) $columns['product_id'];
+            if ($product_id <= 0 || get_post_type($product_id) !== 'product') {
+                wp_send_json_error(['message' => __('Missing product.', 'coa-vault')], 400);
+            }
         }
+        $this->guard_product($product_id);
+
+        // A completely empty submit (stray click on the blank form) would store an
+        // all-"—" row; require at least one substantive value.
+        if (!RecordInput::has_content($columns, $chars)) {
+            wp_send_json_error(['message' => __('Nothing to save — add at least one value or a certificate.', 'coa-vault')], 400);
+        }
+
         $saved = $this->records->save_from_admin($id, $columns, $chars);
         if ($saved === 0) {
-            // Stale edit: the record was deleted elsewhere (another tab/user).
             wp_send_json_error(['message' => __('That COA no longer exists — it may have been deleted. Reload the page.', 'coa-vault')], 409);
+        }
+        if ($saved < 0) {
+            wp_send_json_error(['message' => __('The database refused to save this COA. Nothing was changed — try again, or check the values.', 'coa-vault')], 500);
         }
 
         wp_send_json_success([
-            'list_html' => $this->renderer->render_list((int) $input['product_id']),
+            'list_html' => $this->renderer->render_list($product_id),
         ]);
     }
 
@@ -69,13 +82,29 @@ final class BatchController
 
         $id         = isset($_POST['id']) ? (int) $_POST['id'] : 0;
         $product_id = isset($_POST['product_id']) ? (int) $_POST['product_id'] : 0;
-        if ($id > 0) {
+        $record     = $id > 0 ? $this->records->find($id, false) : null;
+        if ($record !== null) {
+            $product_id = (int) $record['product_id'];
+        }
+        $this->guard_product($product_id);
+        if ($record !== null) {
             $this->records->delete($id);
         }
 
         wp_send_json_success([
             'list_html' => $this->renderer->render_list($product_id),
         ]);
+    }
+
+    /**
+     * edit_products only says the user may edit SOME products; a COA belongs to one, so
+     * check that product too (a vendor-style role must not touch another seller's COAs).
+     */
+    private function guard_product(int $product_id): void
+    {
+        if ($product_id <= 0 || !current_user_can('edit_post', $product_id)) {
+            wp_send_json_error(['message' => __('Not allowed.', 'coa-vault')], 403);
+        }
     }
 
     private function guard(): void

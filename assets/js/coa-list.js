@@ -43,13 +43,21 @@
     var cur = item.cur, f = {};
     if (cur.batch === '' && prefill.batch) { f.batch = prefill.batch; }
     if (cur.lab === '' && prefill.lab && prefill.lab.label) { f.lab = prefill.lab.label; }
-    if (!cur.date && prefill.analysis_date) { f.date = prefill.analysis_date; }
+    var dateRaw = false;
+    if (!cur.date && prefill.analysis_date) {
+      f.date = prefill.analysis_date;
+    } else if (!cur.date && !cur.date_raw && prefill.analysis_date_raw) {
+      // A date the server refused to guess (06/04/2026, order not set): propose keeping
+      // the certificate's own text, as the editor's scan does, rather than dropping it.
+      f.date = prefill.analysis_date_raw;
+      dateRaw = true;
+    }
     if (cur.purity === null && prefill.purity_pct != null) { f.purity = prefill.purity_pct; }
     if (cur.mass === null && prefill.mass_mg != null) { f.mass = prefill.mass_mg; }
     if (!cur.verify && prefill.report && prefill.report.verify_url) { f.verify = prefill.report.verify_url; }
     var chars = (cur.chars === 0 && prefill.characteristics && prefill.characteristics.length)
       ? prefill.characteristics : null;
-    return { fields: f, chars: chars };
+    return { fields: f, chars: chars, dateRaw: dateRaw };
   }
 
   function proposalCount(r) {
@@ -139,6 +147,7 @@
     if (r.prop && r.prop.fields[field] != null) {
       var val = r.prop.fields[field];
       var shown = field === 'verify' ? shortUrl(val) : (field === 'purity' ? val + '%' : val);
+      if (field === 'date' && r.prop.dateRaw) { shown += ' ' + i18n.dateRaw; }
       return '<td><label title="' + esc(val) + '">' +
         '<input type="checkbox" checked data-idx="' + idx + '" data-field="' + field + '"> ' +
         '<span class="coa-bf-new">' + esc(shown) + '</span></label></td>';
