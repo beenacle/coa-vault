@@ -46,6 +46,9 @@ final class Plugin
     {
         // Keep the schema current on plugin updates without requiring re-activation.
         Installer::maybe_upgrade();
+        if (is_admin()) {
+            add_action('admin_notices', [Installer::class, 'failure_notice']);
+        }
 
         // Self-updates from GitHub Releases. Update checks only run in the admin, via
         // cron, or under WP-CLI, so there's no need to wire the hooks on the frontend.

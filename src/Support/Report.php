@@ -30,7 +30,9 @@ final class Report
 
         // 1) Explicit attachment ID (the common ACF image/file case).
         if ($attachmentId) {
-            if (get_post($attachmentId) instanceof \WP_Post) {
+            // Only a real attachment: any other post id (a product, a page) would pass a
+            // plain get_post() check and be stored as a "certificate" with nothing to show.
+            if (get_post_type($attachmentId) === 'attachment') {
                 $resolved = wp_get_attachment_url($attachmentId);
                 // Image-vs-file is decided by the attachment's REAL mime type (a COA can
                 // be a JPG/PNG or a PDF), not the source field's hint — legacy ACF
@@ -43,11 +45,14 @@ final class Report
                     'dead'    => false,
                 ];
             }
-            // Dead ID. If we also have a usable URL fall back to it; else flag.
+            // Dead ID (a deleted attachment keeps its id, so a restore can re-link it); an id
+            // that names some other post is not a certificate at all and is dropped. Either
+            // way fall back to a usable URL, else flag.
+            $keep_id = get_post($attachmentId) instanceof \WP_Post ? null : $attachmentId;
             if ($url !== '') {
-                return ['file_id' => $attachmentId, 'url' => $url, 'kind' => self::KIND_LINK, 'dead' => true];
+                return ['file_id' => $keep_id, 'url' => $url, 'kind' => self::KIND_LINK, 'dead' => true];
             }
-            return ['file_id' => $attachmentId, 'url' => '', 'kind' => self::KIND_NONE, 'dead' => true];
+            return ['file_id' => $keep_id, 'url' => '', 'kind' => self::KIND_NONE, 'dead' => true];
         }
 
         // 2) URL only — try to reverse-resolve against the local media library.

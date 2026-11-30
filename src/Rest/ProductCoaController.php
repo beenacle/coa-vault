@@ -6,6 +6,7 @@ namespace CoaVault\Rest;
 
 use CoaVault\Data\CoaRepository;
 use CoaVault\Frontend\RenderService;
+use CoaVault\Support\Normalize;
 
 /**
  * Per-product read endpoints, including the variation→COA matching contract used
@@ -46,13 +47,18 @@ final class ProductCoaController
     public function list_for_product(\WP_REST_Request $request): \WP_REST_Response
     {
         $product_id     = (int) $request['id'];
-        $size           = $request->get_param('size');
+        $size           = self::size_param($request);
+        $latest         = (bool) $request->get_param('latest');
         $published_only = !current_user_can('edit_products');
 
         if ($size !== null && $size !== '') {
-            $records = $this->records->resolve($product_id, null, (string) $size, (bool) $request->get_param('latest'), $published_only);
+            $records = $this->records->resolve($product_id, null, $size, $latest, $published_only);
         } else {
             $records = $this->records->find_by_product($product_id, true, $published_only);
+            if ($latest) {
+                // Newest batch of each size (and of the whole-product group).
+                $records = array_values(array_filter($records, static fn (array $r): bool => !empty($r['is_latest'])));
+            }
         }
 
         return new \WP_REST_Response(RecordSchema::public_list($records), 200);
@@ -62,7 +68,7 @@ final class ProductCoaController
     {
         $product_id   = (int) $request['id'];
         $variation_id = $request->get_param('variation_id') ? (int) $request->get_param('variation_id') : null;
-        $size         = $request->get_param('size') !== null ? (string) $request->get_param('size') : null;
+        $size         = self::size_param($request);
 
         $records = $this->records->resolve($product_id, $variation_id, $size, (bool) $request->get_param('latest'), !current_user_can('edit_products'));
 
@@ -70,5 +76,18 @@ final class ProductCoaController
             'records' => RecordSchema::public_list($records),
             'html'    => $this->renderer->render_records($records),
         ], 200);
+    }
+
+    /**
+     * The `size` parameter as a stored size token: a client may send the label ("10 mg",
+     * "10-mg") as readily as the token, and only the token matches. Null when absent.
+     */
+    private static function size_param(\WP_REST_Request $request): ?string
+    {
+        $size = $request->get_param('size');
+        if ($size === null || $size === '') {
+            return $size === null ? null : '';
+        }
+        return Normalize::size_token((string) $size);
     }
 }

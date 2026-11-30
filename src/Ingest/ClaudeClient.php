@@ -46,8 +46,16 @@ final class ClaudeClient
     private const MAX_IMAGE_B64 = 10 * 1024 * 1024;
     private const MAX_DOC_B64   = 30 * 1024 * 1024;
 
+    /** Why the last extract() returned [] ('' when it succeeded or never ran), for the UI. */
+    private string $last_error = '';
+
     public function __construct(private string $api_key)
     {
+    }
+
+    public function last_error(): string
+    {
+        return $this->last_error;
     }
 
     public function is_ready(): bool
@@ -66,12 +74,14 @@ final class ClaudeClient
      */
     public function extract(string $bytes, string $mime): array
     {
+        $this->last_error = '';
         if (!$this->is_ready() || $bytes === '') {
             return [];
         }
 
         $media = $this->media_block($mime, $bytes);
         if ($media === null) {
+            $this->last_error = __('the file is too large for the AI to read', 'coa-vault');
             return []; // unsupported type — caller falls back to manual entry
         }
 
@@ -98,8 +108,13 @@ final class ClaudeClient
             'output_config' => $output,
         ];
 
+        // A thinking model reading a multi-page PDF can take well over 30 s; give the read
+        // room (and PHP, whose own limit would otherwise cut it off first).
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(150); // phpcs:ignore WordPress.PHP.NoSilencedErrors -- disabled on some hosts
+        }
         $response = wp_remote_post(self::ENDPOINT, [
-            'timeout'    => 30,
+            'timeout'    => 120,
             // WordPress's default User-Agent carries the site URL; the readme promises that
             // only the certificate and a fixed instruction leave the store, so send our own.
             'user-agent' => 'COA-Vault/' . COA_VAULT_VERSION,
@@ -111,7 +126,18 @@ final class ClaudeClient
             'body'       => wp_json_encode($body),
         ]);
 
-        if (is_wp_error($response) || wp_remote_retrieve_response_code($response) !== 200) {
+        if (is_wp_error($response)) {
+            $this->last_error = str_contains(strtolower($response->get_error_message()), 'timed out')
+                ? __('the AI request timed out', 'coa-vault')
+                : __('the AI service could not be reached', 'coa-vault');
+            return [];
+        }
+        $code = (int) wp_remote_retrieve_response_code($response);
+        if ($code !== 200) {
+            $this->last_error = in_array($code, [401, 403], true)
+                ? __('the Anthropic API key was rejected', 'coa-vault')
+                /* translators: %d: HTTP status code */
+                : sprintf(__('the AI service answered with an error (HTTP %d)', 'coa-vault'), $code);
             return [];
         }
 
@@ -119,6 +145,7 @@ final class ClaudeClient
         // Refusal or a max_tokens cutoff both mean "no trustworthy read" — a
         // truncated structured output is not guaranteed to be valid JSON anyway.
         if (!is_array($data) || in_array($data['stop_reason'] ?? '', ['refusal', 'max_tokens'], true)) {
+            $this->last_error = __('the AI could not read this certificate', 'coa-vault');
             return [];
         }
 
@@ -132,7 +159,11 @@ final class ClaudeClient
             }
         }
         $fields = json_decode($text, true);
-        return is_array($fields) ? $fields : [];
+        if (!is_array($fields)) {
+            $this->last_error = __('the AI could not read this certificate', 'coa-vault');
+            return [];
+        }
+        return $fields;
     }
 
     /**

@@ -126,7 +126,9 @@
     var $size = $form.find('.coa-f-size-select');
     var tok = rec.size_token || '';
     if (tok) {
-      if (!$size.find('option[value="' + tok + '"]').length) {
+      // Compare values directly: a legacy token with a quote or bracket would break an
+      // attribute selector built from it.
+      if (!$size.find('option').filter(function () { return this.value === tok; }).length) {
         // Carry the variation binding so re-selecting this option keeps it.
         $size.append($('<option>').val(tok).text(tok)
           .attr('data-variation-id', rec.variation_id != null ? rec.variation_id : ''));
@@ -421,7 +423,9 @@
       if (data.warning) {
         $('<div class="coa-scan-warn"></div>').text(data.warning).insertAfter($status);
       }
-      if (!data.ai_used) { $status.text(t.off); return; }
+      // No read: either AI is off, or it was attempted and failed — the warning above
+      // then says why, so don't claim it is switched off.
+      if (!data.ai_used) { $status.text(data.warning ? '' : t.off); return; }
       var prefill = data.prefill || {};
 
       var rows = [];

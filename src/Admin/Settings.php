@@ -164,6 +164,10 @@ final class Settings
      */
     public static function sanitize_key($value): string
     {
+        // "Remove the saved key" — options.php has already verified the settings nonce.
+        if (!empty($_POST[self::KEY_OPTION . '_remove'])) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
+            return '';
+        }
         $value = is_string($value) ? trim($value) : '';
         if ($value === '') {
             return (string) get_option(self::KEY_OPTION, '');
@@ -322,6 +326,11 @@ final class Settings
         );
         if ($stored) {
             echo '<p class="description">' . esc_html__('A key is saved (shown masked in the field). Leave it blank to keep that key, or paste a new key to replace it.', 'coa-vault') . '</p>';
+            printf(
+                '<p><label><input type="checkbox" name="%s" value="1"> %s</label></p>',
+                esc_attr(self::KEY_OPTION . '_remove'),
+                esc_html__('Remove the saved key (turns AI reading off)', 'coa-vault')
+            );
         }
         echo '<p class="description">' . esc_html__('Used only for the scan feature; around a cent or less per certificate. Stored in the database — for stronger secrecy define COA_VAULT_ANTHROPIC_KEY in wp-config.php instead. Only the certificate file you scan is sent, and it can contain anything printed on it.', 'coa-vault') . '</p>';
     }

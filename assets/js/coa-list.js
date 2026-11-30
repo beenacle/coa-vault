@@ -97,7 +97,7 @@
         // ai_used=false means the AI call itself failed (API down, oversize file) —
         // report it as a read failure, not as "the certificate holds nothing new".
         if (res.data.ai_used === false) {
-          state.results.push({ item: item, error: i18n.readFail });
+          state.results.push({ item: item, error: res.data.warning || i18n.readFail });
         } else {
           state.results.push({
             item: item,

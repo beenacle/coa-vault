@@ -164,13 +164,38 @@ final class CoaRepository
         return (bool) apply_filters('coa_vault_published_only_default', !current_user_can('edit_products'));
     }
 
+    /**
+     * May the public see this product's COAs? Published, and either not password-protected
+     * or unlocked by this visitor's password cookie (sent with the storefront's REST swap
+     * too) — a protected product's batches are as private as the product page.
+     */
+    private static function publicly_visible(int $product_id): bool
+    {
+        return get_post_status($product_id) === 'publish' && !post_password_required($product_id);
+    }
+
+    /**
+     * Order records by size the way a shopper reads sizes — 500mcg, 2.5mg, 10mg, 1g —
+     * keeping each size's newest-first order (usort is stable). SQL can only sort the
+     * token text, which put 10mg before 2.5mg and 500mcg after both.
+     *
+     * @param array<int,array<string,mixed>> $records
+     * @return array<int,array<string,mixed>>
+     */
+    private static function sort_by_size(array $records): array
+    {
+        usort($records, static fn (array $a, array $b): int
+            => Normalize::size_sort_key((string) $a['size_token']) <=> Normalize::size_sort_key((string) $b['size_token']));
+        return $records;
+    }
+
     /** @return array<int,array<string,mixed>> size asc, then newest-first. */
     public function find_by_product(int $product_id, bool $only_present = true, ?bool $published_only = null): array
     {
         // No flag → hide drafts from the public but let editors preview them; an
         // explicit true/false always wins (the ??= only fills a null/omitted arg).
         $published_only ??= self::default_published_only();
-        if ($published_only && get_post_status($product_id) !== 'publish') {
+        if ($published_only && !self::publicly_visible($product_id)) {
             return [];
         }
         global $wpdb;
@@ -179,9 +204,8 @@ final class CoaRepository
         if ($only_present) {
             $sql .= ' AND source_present = 1';
         }
-        // LENGTH-first keeps numeric tokens in numeric order (5mg before 10mg).
-        $sql .= ' ORDER BY LENGTH(size_token) ASC, size_token ASC, analysis_date DESC, id DESC';
-        return $this->hydrate_many($wpdb->get_results($wpdb->prepare($sql, $product_id)));
+        $sql .= ' ORDER BY size_token ASC, analysis_date DESC, id DESC';
+        return self::sort_by_size($this->hydrate_many($wpdb->get_results($wpdb->prepare($sql, $product_id))));
     }
 
     /**
@@ -192,7 +216,7 @@ final class CoaRepository
     public function resolve(int $product_id, ?int $variation_id, ?string $size_token, bool $latest_only = false, ?bool $published_only = null): array
     {
         $published_only ??= self::default_published_only();
-        if ($published_only && get_post_status($product_id) !== 'publish') {
+        if ($published_only && !self::publicly_visible($product_id)) {
             return [];
         }
         global $wpdb;
@@ -260,7 +284,7 @@ final class CoaRepository
         if (!$row) {
             return null;
         }
-        if ($published_only && get_post_status((int) $row->product_id) !== 'publish') {
+        if ($published_only && !self::publicly_visible((int) $row->product_id)) {
             return null;
         }
         $h = $this->hydrate_many([$row], false); // single row ≠ its whole group
@@ -368,7 +392,8 @@ final class CoaRepository
         if ($published_only) {
             // Literal subquery (no user input) — keeps catalog reads off draft products.
             global $wpdb;
-            $where[] = "product_id IN (SELECT ID FROM {$wpdb->posts} WHERE post_type = 'product' AND post_status = 'publish')";
+            // Password-protected products stay out of the catalog listing entirely.
+            $where[] = "product_id IN (SELECT ID FROM {$wpdb->posts} WHERE post_type = 'product' AND post_status = 'publish' AND post_password = '')";
         }
 
         return [$where, $params];
@@ -442,7 +467,7 @@ final class CoaRepository
     }
 
     /**
-     * All LIVE COA records for PUBLISHED products, grouped by product and ordered
+     * All LIVE COA records for PUBLISHED, non-password-protected products, grouped by product and ordered
      * by product title — powers the catalog/archive shortcode. Two queries total
      * (records + their characteristics via hydrate_many); no per-product N+1.
      *
@@ -457,14 +482,15 @@ final class CoaRepository
             "SELECT r.* FROM {$t} r
              JOIN {$wpdb->posts} p ON p.ID = r.product_id
              WHERE r.source_present = 1 AND p.post_type = 'product' AND p.post_status = 'publish'
-             ORDER BY p.post_title ASC, LENGTH(r.size_token) ASC, r.size_token ASC, r.analysis_date DESC, r.id DESC"
+             AND p.post_password = ''
+             ORDER BY p.post_title ASC, r.size_token ASC, r.analysis_date DESC, r.id DESC"
         );
 
         $grouped = [];
         foreach ($this->hydrate_many($rows) as $rec) {
             $grouped[(int) $rec['product_id']][] = $rec;
         }
-        return $grouped;
+        return array_map([self::class, 'sort_by_size'], $grouped);
     }
 
     // Admin writes (manual records — not migration). Keyed by id, not source_hash.

@@ -62,6 +62,28 @@ final class Normalize
         return in_array($unit, ['µg', 'μg', 'ug'], true) ? 'mcg' : $unit;
     }
 
+    /**
+     * Sort key for a size token: whole-product first, then masses by their weight in mg
+     * (a multi-pack by its per-vial size, then count), then other units (mL, IU, kit) by
+     * unit and number, then non-numeric labels.
+     *
+     * @return array{0:int,1:string,2:float,3:float}
+     */
+    public static function size_sort_key(string $token): array
+    {
+        if ($token === '') {
+            return [0, '', 0.0, 0.0];
+        }
+        if (preg_match('/^(?:(\d+)x)?(\d+(?:\.\d+)?)(mcg|mg|g|kg|ml|iu|kit)$/', $token, $m) === 1) {
+            $count = $m[1] !== '' ? (float) $m[1] : 1.0;
+            $scale = ['mcg' => 0.001, 'mg' => 1.0, 'g' => 1000.0, 'kg' => 1000000.0][$m[3]] ?? null;
+            return $scale !== null
+                ? [1, '', (float) $m[2] * $scale, $count]
+                : [2, $m[3], (float) $m[2], $count];
+        }
+        return [3, $token, 0.0, 0.0];
+    }
+
     /** Cut a string to a column's character width (wpdb rejects the whole write otherwise). */
     public static function clip(string $s, int $max): string
     {
